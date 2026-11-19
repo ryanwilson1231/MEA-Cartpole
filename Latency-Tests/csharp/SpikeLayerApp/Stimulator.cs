@@ -35,10 +35,10 @@ class Stimulator : IStimulator, IDisposable
             stg.SetElectrodeMode(HEADSTAGE, e, ElectrodeModeEnumNet.emAutomatic);
             stg.SetElectrodeEnable(HEADSTAGE, e, 0, true);
             stg.SetElectrodeDacMux(HEADSTAGE, e, 0, generator);
-            stg.SetEnableAmplifierProtectionSwitch(HEADSTAGE, e, false);
+            stg.SetEnableAmplifierProtectionSwitch(HEADSTAGE, e, true);   // as in MCS's example
             stg.SetBlankingEnable(HEADSTAGE, e, true);      // hide stim artifacts in the recording
         }
-        stg.SetVoltageMode(0);
+        stg.SetVoltageMode();                     // all generators, not just generator 0
         stg.SetupTrigger(0, new uint[] { 255 }, new uint[] { 255 }, new uint[] { 1 });
     }
 
@@ -74,6 +74,7 @@ class Stimulator : IStimulator, IDisposable
 
     public void Dispose()
     {
+        try { stg.SendStop(1); } catch { }
         try { stg.Disconnect(); } catch { }
     }
 }
