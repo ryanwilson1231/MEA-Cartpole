@@ -43,8 +43,11 @@ from simulated_mea import SimulatedMEA  # noqa: E402  (baseline, unchanged)
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 from realistic_mea import RealisticMEA  # noqa: E402
+from path_mea import PathMEA  # noqa: E402  (the team's Brian2-Path simulation)
+if os.environ.get("REWARD_SIM") == "bindsnet":
+    from bindsnet_mea import BindsnetMEA  # noqa: E402  (needs: pip install bindsnet)
 
-# Which simulated dish to use. "realistic" (default) or "baseline" (60 neurons, one per electrode).
+# Which simulated dish to use: "realistic" (default), "baseline" (team Baseline-Protocol) or "path" (team Brian2-Path).
 # Choose with:  REWARD_SIM=baseline python method1_rest_and_burst.py ...
 SIM = os.environ.get("REWARD_SIM", "realistic")
 
@@ -92,11 +95,21 @@ class Culture:
 
     def __init__(self, seed):
         np.random.seed(seed)
+        try:
+            import torch
+            torch.manual_seed(seed)   # BindsNET model draws noise and neuron parameters from torch
+        except ImportError:
+            pass
         from brian2 import seed as brian_seed
         brian_seed(seed)
         if SIM == "baseline":
             self.mea = SimulatedMEA()
             self.n = self.mea.neurons
+        elif SIM == "path":
+            self.mea = PathMEA()
+            self.n = self.mea.neurons
+        elif SIM == "bindsnet":
+            self.mea = BindsnetMEA(LABELS)
         else:
             self.mea = RealisticMEA(LABELS)
             self.n = self.mea.neurons
@@ -107,13 +120,13 @@ class Culture:
         self.baseline = np.maximum(counts / BASELINE_WINDOWS, 0.5)
 
     def _set(self, current):
-        if SIM == "baseline":
+        if SIM in ("baseline", "path"):
             self.n.I = current
         else:
             self.mea.set_current(current)
 
     def _counts(self):
-        if SIM == "baseline":
+        if SIM in ("baseline", "path"):
             return np.array(self.mea.spikes.count)
         return self.mea.channel_counts()
 
@@ -124,6 +137,8 @@ class Culture:
         pulses:   list of (channels, onset_ms, current) brief pulses of PULSE_WIDTH_MS.
         """
         before = self._counts()
+        if SIM == "bindsnet" and getattr(self.mea, "learning", "") == "mstdp":
+            self._gate_reward(window_ms, pulses)
         base = np.zeros(60)
         for channels, current in (constant or {}).items():
             base[list(channels)] = current
@@ -143,6 +158,21 @@ class Culture:
             self.mea.network.run((stop - start) * ms)
         self._set(np.zeros(60))
         return self._counts() - before
+
+    def _gate_reward(self, window_ms, pulses):
+        """
+        Dish response model for reward modulated learning (an assumption, not a measurement).
+        The dish compares the feedback stimulation it gets now with what it has been getting
+        (a running average, per 200 ms). Less stimulation than expected is reward,
+        more (a burst) is penalty. The same rule applies to every condition, including shams
+        and the null, which gets no feedback pulses and so no signal.
+        """
+        fb = set(FEEDBACK)
+        n = sum(1 for ch, _, _ in pulses if fb & set(ch))
+        rate = n * 200.0 / float(window_ms)
+        avg = getattr(self, "_fb_avg", 0.0)
+        self.mea.set_reward(max(-2.0, min(2.0, avg - rate)))
+        self._fb_avg = avg + 0.05 * (rate - avg)
 
     def idle(self, duration_ms, pulses=()):
         """Let time pass with no sensory input (used for stimulation between episodes)."""
@@ -254,7 +284,7 @@ def summarize(results, first=15, last=15):
 
 
 # ---------------------------------------------------------------- running and caching
-RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results" if SIM == "realistic" else "results_baseline")
+RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), {"realistic": "results", "baseline": "results_baseline", "path": "results_path", "bindsnet": "results_bindsnet"}[SIM])
 
 
 def run_or_load(name, make_policy, seed, episodes):
