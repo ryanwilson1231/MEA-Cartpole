@@ -64,7 +64,7 @@ ARMS = {
 #                 miss -> nothing at all
 #                 Saachi's variant. Lives on its own branch; see that
 #                 branch's README for why the distinction matters.
-FEEDBACK = "dishbrain"
+FEEDBACK = "silence"   # this branch: no punishment, just absence
 
 FEEDBACK_MS = 100            # length of the feedback burst
 FEEDBACK_PREDICTABLE_HZ = 100.0

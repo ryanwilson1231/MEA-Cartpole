@@ -1,5 +1,10 @@
 # Final Experiment — Pong with three encoding arms
 
+> **Branch `saachi/silence-feedback`.** `config.FEEDBACK` defaults to
+> `"silence"` here: a miss delivers nothing instead of a random burst.
+> See [FEEDBACK_SILENCE.md](FEEDBACK_SILENCE.md). Everything else matches
+> `final-experiment`.
+
 The code behind the CNTC poster, *Benchmarking Stimulation Encoding Schemes
 for Cultured Neural Networks*.
 
