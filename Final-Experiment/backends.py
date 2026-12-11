@@ -209,57 +209,97 @@ class Brian2Backend:
 #  Hardware
 # =====================================================================
 class HardwareBackend:
-    """The real rig, through the C# spike server.
+    """The real rig, through the C# spike server Abbas and Kai built.
 
-    Expects SpikeLayerApp to be running with --serve, and
-    layout.CHANNEL_MAP to have been filled in and checked.
+    PRECONDITION THAT IS NOT YET MET -- READ BEFORE PLANNING A RUN.
+
+    The server's wire protocol is:
+
+        play_and_read(window, left_wave, right_wave)
+
+    "left" and "right" are the MEA2100-Mini's TWO STIMULUS GENERATORS, not two
+    electrodes.  Each generator is routed to a set of electrodes by the channel
+    map passed to SetupTrigger, and Stimulator.cs currently hardcodes that map:
+
+        stg.SetupTrigger(0, new uint[] { 255 }, new uint[] { 255 }, ...)
+
+    255 is every electrode in the group.  So today, stimulating drives whole
+    halves of the array -- including the decode regions we are supposed to be
+    reading.  That makes every arm of this experiment impossible to run
+    honestly:
+
+      * spatial    cannot select one of six pairs at all
+      * rate       drives the decode regions directly, so any decodability
+      * amplitude  score is reading the stimulus, not the network's response
+
+    What has to change, in order:
+
+      1. Stimulator.cs: take a channel bitmask per generator and pass it to
+         SetupTrigger instead of the constant 255.
+      2. SpikeServer.cs: extend the WAVE message with two uint masks.
+      3. spike_client.py: add the masks to play_and_read.
+      4. layout.py: fill in CHANNEL_MAP so grid sites can become bitmasks.
+
+    Until then this class refuses to start, deliberately.  A run that looks
+    plausible and stimulates the wrong electrodes is worse than no run.
+
+    Amplitudes on the wire are MICROVOLTS. config.py works in millivolts.
+    _wave() converts; do not pass millivolts to the client.
     """
 
-    def __init__(self, spike_client=None):
+    SUPPORTS_SITE_ADDRESSING = False      # flip when steps 1-4 above are done
+
+    def __init__(self, spike_client=None, allow_unaddressed=False):
+        if not layout.CHANNEL_MAP_CHECKED:
+            raise RuntimeError(
+                "layout.CHANNEL_MAP is empty or unverified. Fill it in from "
+                "the MCS layout sheet for this array and set "
+                "CHANNEL_MAP_CHECKED = True.")
+        if not self.SUPPORTS_SITE_ADDRESSING and not allow_unaddressed:
+            raise RuntimeError(
+                "The spike server cannot yet stimulate selected electrodes: "
+                "Stimulator.cs hardcodes SetupTrigger(..., 255, 255, ...), so "
+                "stimulation reaches whole halves of the array including the "
+                "decode regions. See this class's docstring for the four "
+                "changes needed. Pass allow_unaddressed=True only to test "
+                "plumbing, never to collect data.")
         if spike_client is None:
-            import spike_client as sc        # noqa: F401
+            import spike_client as sc
             spike_client = sc
         self.client = spike_client
         self.window = 0
-        if not layout.CHANNEL_MAP_CHECKED:
-            raise RuntimeError(
-                "layout.CHANNEL_MAP is not filled in. Stimulating the wrong "
-                "electrodes produces a believable but meaningless result, so "
-                "this refuses to start until the map is verified against the "
-                "MCS layout sheet for this array.")
 
-    def _pairs(self, spec):
-        return list(zip(spec.amplitudes, spec.durations))
+    @staticmethod
+    def _wave(spec):
+        """StimSpec -> [(amplitude_uV, duration_us), ...] for the wire."""
+        return [(int(round(a * 1000.0)), int(d))
+                for a, d in zip(spec.amplitudes, spec.durations)]
+
+    def _play(self, wave):
+        """Send on generator 1. Generator 2 stays silent until the channel
+        map is configurable and we can give the two generators different
+        electrode sets."""
+        _, counts = self.client.play_and_read(self.window, wave, [])
+        self.window += 1
+        return np.asarray(counts, float)
 
     def stimulate_and_read(self, spec):
-        channels = [layout.to_channel(s) for s in spec.sites]
-        counts = self.client.play_and_read_sites(
-            self.window, channels, self._pairs(spec))
-        self.window += 1
-        return np.asarray(counts, float)
+        return self._play(self._wave(spec))
 
     def stimulate_site_and_read(self, site, amp_mv, window_ms):
-        amp = int(round(amp_mv))
-        pairs = [(amp, config.PHASE_US), (-amp, config.PHASE_US),
-                 (0, int(window_ms * 1000) - 2 * config.PHASE_US)]
-        counts = self.client.play_and_read_sites(
-            self.window, [layout.to_channel(site)], pairs)
-        self.window += 1
-        return np.asarray(counts, float)
+        amp_uv = int(round(amp_mv * 1000.0))
+        wave = [(amp_uv, config.PHASE_US), (-amp_uv, config.PHASE_US),
+                (0, int(window_ms * 1000) - 2 * config.PHASE_US)]
+        return self._play(wave)
 
     def read_only(self, window_ms):
-        counts = self.client.play_and_read_sites(
-            self.window, [], [(0, int(window_ms * 1000))])
-        self.window += 1
-        return np.asarray(counts, float)
+        return self._play([(0, int(window_ms * 1000))])
 
     def deliver_feedback(self, rate_hz, amp_mv, ms_duration):
         from encoding import _pulse_train
         amps, durs, _, _ = _pulse_train(rate_hz, amp_mv, ms_duration, None)
-        channels = [layout.to_channel(s)
-                    for pair in layout.encode_pairs() for s in pair]
-        self.client.play_and_read_sites(self.window, channels, list(zip(amps, durs)))
-        self.window += 1
+        self._play([(int(round(a * 1000.0)), int(d))
+                    for a, d in zip(amps, durs)])
 
     def apply_reward(self, reward):
         pass        # plasticity happens in the dish, not in our code

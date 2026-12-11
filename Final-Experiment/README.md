@@ -146,6 +146,25 @@ caveat that game steps do not sample levels evenly.
 
 ## Before anything touches hardware
 
+> **Blocker: the spike server cannot stimulate selected electrodes yet.**
+>
+> `Stimulator.cs` hardcodes `SetupTrigger(0, {255}, {255}, ...)`, so a
+> stimulus goes to a whole half of the array — including the decode regions
+> this experiment reads. Every arm needs selected electrodes:
+> `spatial` has to pick one of six pairs, and `rate` and `amplitude` have to
+> stay on the centre pair without touching rows 1–2 and 7–8.
+>
+> Four changes, in order:
+> 1. `Stimulator.cs` — accept a channel bitmask per generator, pass it to
+>    `SetupTrigger` instead of the constant `255`.
+> 2. `SpikeServer.cs` — carry two masks in the `WAVE` message.
+> 3. `spike_client.py` — add them to `play_and_read`.
+> 4. `layout.CHANNEL_MAP` — fill in, so grid sites convert to bitmasks.
+>
+> `HardwareBackend` refuses to start until then. Flip
+> `SUPPORTS_SITE_ADDRESSING` when it is done. Note the wire protocol is in
+> **microvolts** while `config.py` is in millivolts; `_wave()` converts.
+
 1. **Fill in `layout.CHANNEL_MAP`** from the MCS layout sheet for the array in
    the rig, then set `CHANNEL_MAP_CHECKED = True`. `HardwareBackend` refuses
    to start until you do. Stimulating the wrong electrodes produces a
