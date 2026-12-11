@@ -1,0 +1,5 @@
+sessions/
+_*.py
+_*.log
+__pycache__/
+*.pyc
