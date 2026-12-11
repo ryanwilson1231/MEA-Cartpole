@@ -234,17 +234,25 @@ class LatencyTest
         try
         {
             if (numFrames > THRESHOLD) Interlocked.Increment(ref lateCallbacks);
-            int n = Math.Min(channelsInBlock / 2, NUM_CHANNELS);
+            int streams = channelsInBlock / 2;        // every stream the device delivers
+            int n = Math.Min(streams, NUM_CHANNELS);  // the electrode streams we keep
             var watch = new Dictionary<int, int[]>();
             var rec = recording;
             var all = new int[n][];
             int fewest = numFrames;
             lock (readLock)
             {
-                for (int i = 0; i < n; i++)
+                for (int i = 0; i < streams; i++)
                 {
                     int framesRet;
                     int[] frames = d.ChannelBlock.ReadFramesI32(i, 0, numFrames, out framesRet);
+
+                    // Streams at and past NUM_CHANNELS are auxiliary and housekeeping.
+                    // We do not keep them, but they MUST still be read: an undrained
+                    // queue fills and takes the whole acquisition down with it
+                    // ("RingQueue overflow: Handle 60", then multi-second stalls).
+                    if (i >= n) continue;
+
                     if (framesRet < numFrames || frames == null) Interlocked.Increment(ref shortReads);
                     if (frames == null) framesRet = 0;
                     fewest = Math.Min(fewest, framesRet);
