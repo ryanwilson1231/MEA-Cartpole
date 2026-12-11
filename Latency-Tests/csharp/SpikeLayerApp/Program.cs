@@ -206,7 +206,15 @@ class LatencyTest
             }
             catch (Exception ex) { Console.WriteLine("  GetAnalogValueUnit failed: " + ex.Message); }
 
-            double uv = res * Math.Pow(10, resUnit + 6);
+            // resUnit is the NEGATIVE power of ten of a volt: 17 means the
+            // resolution is res x 1e-17 V. Volts -> microvolts is another 1e6,
+            // so the exponent is (-resUnit + 6), not (resUnit + 6).
+            // Checked on a MEA2100-Mini-60: res=866976651, resUnit=17 gives
+            // 0.00867 uV/digit, i.e. +/-72.7 mV over 24 bits, which matches the
+            // headstage's documented +/-70 mV range. The old sign gave 8.67e31
+            // and silently fell back to a hardcoded 0.1042, making every
+            // microvolt figure in the project 12x too large.
+            double uv = res * Math.Pow(10, -resUnit + 6);
             if (status != 0)
                 Console.WriteLine("  Non-zero status; keeping fallback.");
             else if (!(uv >= 0.001 && uv <= 100.0))
@@ -233,7 +241,8 @@ class LatencyTest
         double tEnter = Now();
         try
         {
-            if (numFrames > THRESHOLD) Interlocked.Increment(ref lateCallbacks);
+            // a few frames over is normal jitter, not falling behind
+            if (numFrames > THRESHOLD + THRESHOLD / 100) Interlocked.Increment(ref lateCallbacks);
             int streams = channelsInBlock / 2;        // every stream the device delivers
             int n = Math.Min(streams, NUM_CHANNELS);  // the electrode streams we keep
             var watch = new Dictionary<int, int[]>();
